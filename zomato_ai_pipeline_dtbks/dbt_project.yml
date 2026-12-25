@@ -1,0 +1,29 @@
+name: 'zomato_ai_pipeline_dtbks'
+version: '1.0.0'
+
+profile: 'zomato_ai_pipeline_dtbks'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  zomato_ai_pipeline_dtbks:
+    staging:
+      +materialized: view
+      +schema: staging
+
+    marts:
+      +materialized: table
+      +schema: marts
+
+snapshots:
+  zomato_ai_pipeline_dtbks:
+    +schema: snapshots

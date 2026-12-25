@@ -1,0 +1,14 @@
+sources:
+  - name: raw
+    database: zomato  
+    schema: raw  
+    tables:
+      - name: food
+      - name: restaurants
+      - name: reviews
+      - name: users
+      - name: menu
+      - name: orders
+      - name: order_items
+      
+

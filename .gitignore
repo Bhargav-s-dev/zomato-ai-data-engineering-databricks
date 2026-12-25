@@ -1,0 +1,32 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Credentials and environment variables
+.env
+.env.*
+!.env.example
+
+# Airflow logs
+logs/
+
+# dbt generated files
+target/
+dbt_packages/
+.user.yml
+
+# dbt connection credentials
+profiles.yml
+
+# AI embedding cache
+ai/review_embeddings*.parquet
+
+# VS Code settings
+.vscode/
