@@ -19,7 +19,7 @@ flowchart TD
     RAW -->|Review comments| AI["Gemini · review classification"]
     AI -->|Structured labels| LABELS["zomato.ai · enriched reviews"]
     LABELS -->|dbt| INSIGHTS["mart_review_insights"]
-    STG -->|stg_reviews| CACHE["Parquet index · up to 500 reviews"]
+    STG -->|reviews_for_rag| CACHE["Parquet index · up to 60 reviews"]
     CACHE -->|Similarity search| RAG["Streamlit · review search"]
     MARTS -->|Approved tables| SQL["Streamlit · text-to-SQL"]
     classDef lake fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
@@ -56,19 +56,19 @@ The project follows a medallion architecture. Bronze holds the raw Delta tables.
 
 **Order grain matters.** Use [`fct_orders`](zomato_ai_pipeline_dtbks/models/marts/fct_orders.sql) for order-level metrics and [`fact_order_items`](zomato_ai_pipeline_dtbks/models/marts/fact_order_items.sql) for item quantities and line amounts. An order with three items produces three rows after a direct join. Summing the order total across those rows would triple its revenue.
 
-The four dimensions are `dim_customer`, `dim_restaurants`, `dim_food`, and `dim_date`. The project defines gross merchandise value (GMV) as revenue from delivered orders.
+The four dimensions are `dim_customer`, `dim_restaurant`, `dim_food`, and `dim_date`. The project defines gross merchandise value (GMV) as revenue from delivered orders.
 
 ## How the AI features use data
 
 | Feature | Input and scope | Output |
 | --- | --- | --- |
-| [Review enrichment](ai/enrich_reviews.py) | Up to `SAMPLE_N` pending reviews per run, configured here as 5 | Sentiment label, sentiment score, topic, and key issue |
-| [Review search](ai/rag_chat.py) | A repeatable sample of up to 500 nonblank comments from `zomato.staging.stg_reviews` | A Gemini answer with source reviews, cities, ratings, and similarity scores |
+| [Review enrichment](ai/enrich_reviews.py) | Up to 5 pending reviews per run | Sentiment label, sentiment score, topic, and key issue |
+| [Review search](ai/rag_chat.py) | A repeatable sample of up to 60 nonblank comments from `zomato.staging.reviews_for_rag` | A Gemini answer with source reviews, cities, ratings, and similarity scores |
 | [Text-to-SQL](ai/text_to_sql.py) | A question and the column names and types of approved marts | A SQL preview, a result table, and a bar chart for suitable results |
 
 The review app implements retrieval-augmented generation (RAG). It embeds batches of 32 comments with `gemini-embedding-001` and saves the 768-dimensional vectors to Parquet after each batch. Refreshes reuse vectors when both the review ID and comment are unchanged. NumPy ranks the indexed comments by cosine similarity. By default, Gemini receives the five closest matches to answer a question.
 
-The 500-review search sample is independent of the enrichment batch. A handful of retrieved comments can illustrate a complaint. To measure how often it occurs, aggregate the classified reviews and report how many reviews have been classified.
+The 60-review search sample is independent of the enrichment batch. A handful of retrieved comments can illustrate a complaint. To measure how often it occurs, aggregate the classified reviews and report how many reviews have been classified.
 
 ## Repository
 
@@ -85,9 +85,12 @@ The 500-review search sample is independent of the enrichment batch. A handful o
 │       ├── staging/                   # Seven staging models and AI source declaration
 │       └── marts/                     # Dimensions, facts and business marts
 ├── ai/
+│   ├── app_connection.py              # Dedicated reader authentication
 │   ├── enrich_reviews.py
 │   ├── rag_chat.py
 │   └── text_to_sql.py
+├── databricks/                        # Reader access setup and SQL grants
+├── tests/                             # Offline authentication tests
 ├── pyproject.toml
 ├── uv.lock
 └── requirements.txt
@@ -117,7 +120,7 @@ uv run python -c "from databricks import sql; from google import genai; import s
 
 If a dependency is missing from the lockfile, install it in the project environment before launching the apps. The package names for the connectors are `databricks-sql-connector` and `google-genai`.
 
-Create `ai/.env` for local Python and Streamlit runs. Use the warehouse's server hostname without the `https://` prefix.
+Create `ai/.env` for local review enrichment only; the Streamlit apps use a separate read-only identity and `ai/.env.apps`. Use the warehouse's server hostname without the `https://` prefix.
 
 ```dotenv
 DATABRICKS_HOST=<workspace-hostname>
@@ -174,12 +177,14 @@ docker compose exec scheduler /opt/airflow/dbt_venv/bin/dbt debug --project-dir 
 
 ## Run the apps
 
-Open two new terminals at the repository root. Run one app in each terminal. Indexing the first 500 reviews sends the sampled text to the Gemini embedding API and can incur charges.
+**Required first:** follow the [read-only Databricks setup](databricks/README.md) to create your reader identity, warehouse permission, restricted views, grants and `ai/.env.apps`. Verify access before launching. The following commands use the preferred OAuth mode; omit `--with databricks-sdk` only when using a separate restricted reader PAT.
+
+Open two new terminals at the repository root. Run one app in each terminal. Indexing the first 60 reviews sends the sampled text to the Gemini embedding API and can incur charges.
 
 **Review search** · [localhost:8501](http://localhost:8501)
 
 ```powershell
-uv run streamlit run ai/rag_chat.py --server.port 8501
+uv run --with databricks-sdk streamlit run ai/rag_chat.py --server.port 8501
 ```
 
 Select **Build / refresh index** after the staging models are ready. Try *What do customers say about late deliveries?* Inspect the cited reviews and use the optional city filter to narrow the search.
@@ -187,14 +192,14 @@ Select **Build / refresh index** after the staging models are ready. Try *What d
 **Text-to-SQL** · [localhost:8503](http://localhost:8503)
 
 ```powershell
-uv run streamlit run ai/text_to_sql.py --server.port 8503
+uv run --with databricks-sdk streamlit run ai/text_to_sql.py --server.port 8503
 ```
 
 Select **Load / refresh table schema**, ask *Which cuisine has the most orders?*, then select **Generate SQL**. Review the query before choosing **Run validated query**. SQLGlot checks the query structure and allowed tables. The app caps the result at 100 rows. An aggregate can still scan all matching records.
 
 > **Credentials and data privacy**
 >
-> Use read-only Databricks access for interactive queries. The app uses the permissions of the identity behind `DATABRICKS_TOKEN`. Keep both `.env` files, `profiles.yml`, raw data, and cached review text out of Git. Use review text approved for processing by Gemini. The SQL app sends the question and schema metadata to Gemini and displays query results locally.
+> Use read-only Databricks access for interactive queries. The apps authenticate separately with a reader service principal (or a separate restricted reader PAT) and query only approved relations. The original customer dimension is not exposed to the SQL application. Keep all credential files, `profiles.yml`, raw data, and cached review text out of Git. Use review text approved for processing by Gemini. The SQL app sends the question and schema metadata to Gemini and displays query results locally.
 
 ## Verification
 
