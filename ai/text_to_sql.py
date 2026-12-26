@@ -10,22 +10,20 @@ relations. Parsing and preview are additional guardrails, not authorization.
 import json
 import os
 import sys
-from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, traverse_scope
-from databricks import sql as databricks_sql
-from dotenv import load_dotenv
+from app_connection import get_connection, load_app_env, require_env, safe_error
 from google import genai
 from google.genai import types
 
 
 # 1. Configuration -----------------------------------------------------------
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+load_app_env()
 
 MODEL = os.getenv("TEXT_TO_SQL_MODEL") or os.getenv(
     "GEMINI_MODEL", "gemini-3.5-flash-lite"
@@ -39,7 +37,7 @@ MAX_ROWS = 100
 APPROVED_TABLES = {
     "fct_orders",
     "dim_restaurant",
-    "dim_customer",
+    "dim_customer_public",
     "mart_daily_city_revenue",
     "mart_daily_city_revenune",
     "mart_restaurant_performance",
@@ -83,39 +81,7 @@ BLOCKED_NODES = {
 }
 
 
-def require_env(name):
-    value = os.getenv(name, "").strip()
-    if not value:
-        raise ValueError(f"Set {name} in ai/.env before running the app.")
-    return value
-
-
-def safe_error(exc):
-    message = str(exc)
-    for name in (
-        "GOOGLE_API_KEY", "DATABRICKS_TOKEN"
-    ):
-        secret = os.getenv(name)
-        if secret:
-            message = message.replace(secret, "[redacted]")
-    return f"{type(exc).__name__}: {message[:800]}"
-
-
-# 2. Databricks connection and live schema ------------------------------------
-
-def get_connection():
-    host = require_env("DATABRICKS_HOST")
-    host = host.removeprefix("https://").removeprefix("http://").rstrip("/")
-
-    # Reuse the existing .env variable. Prefer a read-only Databricks identity.
-    return databricks_sql.connect(
-        server_hostname=host,
-        http_path=require_env("DATABRICKS_HTTP_PATH"),
-        access_token=require_env("DATABRICKS_TOKEN"),
-        catalog=CATALOG,
-        schema=SCHEMA,
-    )
-
+# 2. Read approved schema metadata --------------------------------------------
 
 def read_schema():
     """Read metadata, not customer or order rows."""
@@ -470,6 +436,7 @@ def self_test():
         "DROP TABLE zomato.marts.fct_orders",
         "SELECT * FROM fct_orders; DELETE FROM fct_orders",
         "SELECT * FROM zomato.raw.users",
+        "SELECT * FROM zomato.marts.dim_customer",
         "SELECT * FROM other.marts.fct_orders",
         "SELECT * FROM system.information_schema.tables",
         "SELECT * FROM read_files('s3://example/private/')",

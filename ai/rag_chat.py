@@ -6,17 +6,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import streamlit as st
-from databricks import sql
-from dotenv import load_dotenv
+from app_connection import (
+    app_auth_config, get_connection, load_app_env, require_env, safe_error,
+)
 from google import genai
 from google.genai import types
 
 
 # 1. Configuration
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+load_app_env()
 
-REVIEW_TABLE = "zomato.staging.stg_reviews"
+REVIEW_TABLE = "zomato.staging.reviews_for_rag"
 EMBEDDING_MODEL = "gemini-embedding-001"
 CHAT_MODEL = os.getenv("RAG_CHAT_MODEL") or os.getenv(
     "GEMINI_MODEL", "gemini-3.5-flash-lite"
@@ -34,7 +35,8 @@ DATABRICKS_HTTP_PATH = os.getenv("DATABRICKS_HTTP_PATH", "")
 
 # Avoid mixing vectors from different workspaces or embedding configurations.
 index_key = sha256(
-    f"{DATABRICKS_HOST}|{REVIEW_TABLE}|{EMBEDDING_MODEL}|"
+    f"{DATABRICKS_HOST}|{DATABRICKS_HTTP_PATH}|{REVIEW_TABLE}|{EMBEDDING_MODEL}|"
+    f"{os.getenv('APP_DATABRICKS_CLIENT_ID', 'pat-reader')}|"
     f"{EMBEDDING_DIM}|RETRIEVAL_DOCUMENT|v1".encode("utf-8")
 ).hexdigest()[:12]
 CACHE_FILE = BASE_DIR / f"review_embeddings_gemini_{index_key}.parquet"
@@ -42,17 +44,10 @@ REVIEW_COLUMNS = ["review_id", "city", "rating", "comment"]
 CACHE_COLUMNS = REVIEW_COLUMNS + ["embedding"]
 
 
-def required_env(name):
-    value = os.getenv(name)
-    if not value:
-        raise ValueError(f"Missing {name} in ai/.env or your environment.")
-    return value
-
-
 def gemini_client():
     # Bounded retries for the temporary API failures we encountered earlier.
     return genai.Client(
-        api_key=required_env("GOOGLE_API_KEY"),
+        api_key=require_env("GOOGLE_API_KEY"),
         http_options=types.HttpOptions(
             timeout=60_000,  # milliseconds
             retry_options=types.HttpRetryOptions(
@@ -65,9 +60,9 @@ def gemini_client():
     )
 
 
-# 2. Read a stable sample of at most 500 eligible staging reviews.
+# 2. Read a stable sample of eligible reviews from the restricted view.
 def read_reviews_from_databricks():
-    required_env("DATABRICKS_HOST")
+    require_env("DATABRICKS_HOST")
 
     query = f"""
         SELECT
@@ -83,11 +78,7 @@ def read_reviews_from_databricks():
         LIMIT {REVIEW_LIMIT}
     """
 
-    with sql.connect(
-        server_hostname=DATABRICKS_HOST,
-        http_path=required_env("DATABRICKS_HTTP_PATH"),
-        access_token=required_env("DATABRICKS_TOKEN"),
-    ) as conn:
+    with get_connection(schema="staging") as conn:
         with conn.cursor() as cursor:
             cursor.execute(query)
             rows = [tuple(row) for row in cursor.fetchall()]
@@ -263,26 +254,14 @@ def ask_llm(client, question, top_reviews):
     return response.text
 
 
-def safe_error(exc):
-    # Do not display credentials if an exception happens to contain them.
-    message = str(exc)
-    for name in ("GOOGLE_API_KEY", "DATABRICKS_TOKEN"):
-        secret = os.getenv(name)
-        if secret:
-            message = message.replace(secret, "[redacted]")
-    return f"{type(exc).__name__}: {message[:700]}"
-
-
 # 7. Streamlit UI.
 def main():
     st.set_page_config(page_title="Zomato Review Search", page_icon="🍽️")
     st.title("Chat with your Zomato Reviews")
     st.caption(f"Databricks · {CHAT_MODEL}")
     try:
-        required_env("DATABRICKS_HOST")
-        required_env("DATABRICKS_HTTP_PATH")
-        required_env("DATABRICKS_TOKEN")
-        required_env("GOOGLE_API_KEY")
+        app_auth_config()
+        require_env("GOOGLE_API_KEY")
         if "review_index" not in st.session_state:
             st.session_state.review_index = read_cache()
     except Exception as exc:
