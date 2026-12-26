@@ -56,7 +56,7 @@ The project follows a medallion architecture. Bronze holds the raw Delta tables.
 
 **Order grain matters.** Use [`fct_orders`](zomato_ai_pipeline_dtbks/models/marts/fct_orders.sql) for order-level metrics and [`fact_order_items`](zomato_ai_pipeline_dtbks/models/marts/fact_order_items.sql) for item quantities and line amounts. An order with three items produces three rows after a direct join. Summing the order total across those rows would triple its revenue.
 
-The four dimensions are `dim_customer`, `dim_restaurants`, `dim_food`, and `dim_date`. The project defines gross merchandise value (GMV) as revenue from delivered orders.
+The four dimensions are `dim_customer`, `dim_restaurant`, `dim_food`, and `dim_date`. The project defines gross merchandise value (GMV) as revenue from delivered orders.
 
 ## How the AI features use data
 

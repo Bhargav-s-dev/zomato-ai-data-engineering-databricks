@@ -8,7 +8,7 @@ select
     round(avg(f.customer_rating), 2) as avg_customer_rating,
     round(avg(f.delivery_time_min), 1) as avg_delivery_min
 from {{ ref('fct_orders') }} f
-left join {{ ref('dim_restaurants') }} r
+left join {{ ref('dim_restaurant') }} r
     on f.restaurant_id = r.restaurant_id
 group by
     f.restaurant_id,
